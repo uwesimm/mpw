@@ -147,7 +147,7 @@ fn main() -> Result<()> {
                 .context("server failed")?;
         }
     } else {
-        debug!("template class {:?} {:?}", &opt.template, &opt.user);
+        debug!("template class {:?} {:?}", opt.template, opt.user);
 
         let user = if opt.user.is_empty() {
             prompt_password("user: ").context("reading user")?
