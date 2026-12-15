@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] - 2026-12-15
+- **Fix (breaking for usages `i`/`r`):** the master key was salted with the
+  key-purpose scope string (`...login` / `.answer`) instead of the
+  authentication scope, so login names (`i`) and recovery answers (`r`)
+  differed from every official client. The master key now always uses the
+  authentication scope, exactly like the reference `mpw_master_key_v3`;
+  only the site-data HMAC is purpose-scoped.
+- Added the official upstream V3 test vectors from `mpw_tests.xml`
+  (all 15 cases, covering all three usages, multi-byte inputs and the
+  counter ceiling) as table-driven tests.
+- Corrected the attribution of the `ZedaFaxcZaso9*` vector: it is an
+  independently cross-checked pin, not a vector from the upstream suite.
+- Secret hygiene: `PasswordBuilder` keeps the master password in a secret
+  wrapper with redacted `Debug` output, and the derived master key and site
+  key use the same wrappers. With the new default-on `zeroize` feature they
+  are wiped on drop; disabling the feature keeps the redaction but drops the
+  memory-wiping dependency.
+
 ## [0.2.0] - 2026-10-28
 - **Breaking:** length/counter prefixes are now written as raw big-endian bytes,
   matching the reference implementations. Previously `String::from_utf8_lossy`
