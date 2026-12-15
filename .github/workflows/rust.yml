@@ -28,3 +28,5 @@ jobs:
       run: cargo build --verbose -p mpw --features tls
     - name: Run tests
       run: cargo test --verbose
+    - name: Run tests (with TLS)
+      run: cargo test --verbose -p mpw --features tls

@@ -1,19 +1,15 @@
 use actix_web::{web as aw_web, App, HttpServer};
 use anyhow::{bail, Context, Result};
 use clap::Parser;
-use log::{debug, info, LevelFilter};
+use log::{debug, info, warn, LevelFilter};
 use rpassword::prompt_password;
-
-#[cfg(feature = "tls")]
-use rustls::ServerConfig;
-#[cfg(feature = "tls")]
-use rustls_pki_types::pem::PemObject;
-#[cfg(feature = "tls")]
-use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use simple_logger::SimpleLogger;
 
 use masterpassword_rs::generate_password;
 use mpw::{api_generate, index};
+
+#[cfg(feature = "tls")]
+use mpw::tls_server_config;
 
 #[derive(Parser)]
 #[command(name = "masterpassword")]
@@ -62,13 +58,26 @@ struct Opt {
     tls_key: String,
 }
 
-/// True for "localhost" and loopback IP addresses (127.0.0.0/8, ::1).
+/// True only for "localhost" and literal loopback IP addresses
+/// (127.0.0.0/8, ::1). Sub-domains like `evil.localhost` are deliberately
+/// not trusted: they resolve via DNS, and an attacker-controlled resolver
+/// could map them to a routable address.
 fn is_loopback(bind: &str) -> bool {
     bind == "localhost"
-        || bind.ends_with(".localhost")
         || bind
             .parse::<std::net::IpAddr>()
             .is_ok_and(|ip| ip.is_loopback())
+}
+
+fn read_line_visible(prompt: &str) -> Result<String> {
+    use std::io::Write;
+    print!("{prompt}");
+    std::io::stdout().flush().context("flushing stdout")?;
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .context("reading line")?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
 fn main() -> Result<()> {
@@ -98,26 +107,11 @@ fn main() -> Result<()> {
             #[cfg(feature = "tls")]
             {
                 info!("starting HTTPS server at https://{}", bind_addr);
-                // Load certificates using rustls-pki-types (keep DER wrappers).
-                let certs_iter =
-                    CertificateDer::pem_file_iter(&opt.tls_cert).context("reading tls certs")?;
-                let mut cert_chain: Vec<CertificateDer<'static>> = Vec::new();
-                for cert_res in certs_iter {
-                    let cert = cert_res.context("parsing tls cert")?;
-                    cert_chain.push(cert.to_owned());
-                }
-
-                // Load private key as a PrivateKeyDer (handles PKCS8 / PKCS1 / SEC1).
-                let key_der =
-                    PrivateKeyDer::from_pem_file(&opt.tls_key).context("reading tls key")?;
-
-                let config = ServerConfig::builder()
-                    .with_no_client_auth()
-                    .with_single_cert(cert_chain, key_der)
-                    .context("creating rustls ServerConfig failed")?;
+                let config = tls_server_config(&opt.tls_cert, &opt.tls_key)?;
 
                 let server = HttpServer::new(|| {
                     App::new()
+                        .app_data(mpw::json_config())
                         .route("/", aw_web::get().to(index))
                         .route("/api/generate", aw_web::post().to(api_generate))
                 })
@@ -134,8 +128,13 @@ fn main() -> Result<()> {
             }
         } else {
             info!("starting HTTP server at http://{}", bind_addr);
+            warn!(
+                "serving master passwords over plaintext HTTP on loopback; \
+                 do not forward or expose this port - use --tls-cert/--tls-key for anything else"
+            );
             let server = HttpServer::new(|| {
                 App::new()
+                    .app_data(mpw::json_config())
                     .route("/", aw_web::get().to(index))
                     .route("/api/generate", aw_web::post().to(api_generate))
             })
@@ -150,20 +149,20 @@ fn main() -> Result<()> {
         debug!("template class {:?} {:?}", opt.template, opt.user);
 
         let user = if opt.user.is_empty() {
-            prompt_password("user: ").context("reading user")?
+            read_line_visible("user: ")?
         } else {
             opt.user
         };
 
         // Use env var or prompt for master password. It is deliberately not
         // a command-line flag: argv is visible to other processes via `ps`.
-        let master_password = match std::env::var("MPW_MASTER_PASSWORD") {
+        let master_password = zeroize::Zeroizing::new(match std::env::var("MPW_MASTER_PASSWORD") {
             Ok(pw) => pw,
             Err(_) => prompt_password("password: ").context("reading password")?,
-        };
+        });
 
         let site_name = if opt.site.is_empty() {
-            prompt_password("site: ").context("reading site")?
+            read_line_visible("site: ")?
         } else {
             opt.site
         };
@@ -187,4 +186,26 @@ fn main() -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_loopback;
+
+    #[test]
+    fn loopback_names_and_ips_are_accepted() {
+        assert!(is_loopback("localhost"));
+        assert!(is_loopback("127.0.0.1"));
+        assert!(is_loopback("127.5.5.5"));
+        assert!(is_loopback("::1"));
+    }
+
+    #[test]
+    fn routable_and_lookalike_binds_are_rejected() {
+        assert!(!is_loopback("0.0.0.0"));
+        assert!(!is_loopback("10.0.0.5"));
+        assert!(!is_loopback("example.com"));
+        // Lookalike names resolve via DNS and are not trusted.
+        assert!(!is_loopback("evil.localhost"));
+    }
 }

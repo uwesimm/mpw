@@ -1,11 +1,13 @@
 [package]
 name = "mpw"
 version = "0.3.0"
-authors = ["Uwe Simm <uwe.simm@gmx.net>"]
 edition = "2021"
 license = "MIT"
 description = "Command-line and HTTP password generator implementing the Master Password algorithm"
 repository = "https://github.com/uwesimm/mpw"
+
+[lints]
+workspace = true
 
 [features]
 default = []
@@ -21,6 +23,7 @@ actix-web = { version = "4.13.0", default-features = false, features = ["macros"
 masterpassword-rs = { path = "../masterpassword-rs" }
 serde = { version = "1.0", features = ["derive"] }
 tokio = { version = "1", features = ["sync"] }
+zeroize = { version = "1", features = ["alloc"] }
 rustls = { version = "0.23", optional = true }
 rustls-pki-types = { version = "1", optional = true, features = ["std"] }
 
@@ -28,3 +31,5 @@ rustls-pki-types = { version = "1", optional = true, features = ["std"] }
 assert_cmd = "2"
 predicates = "3"
 serde_json = "1"
+rcgen = "0.14"
+rustls = "0.23"

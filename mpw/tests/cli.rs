@@ -3,7 +3,8 @@ use predicates::prelude::*;
 use std::process::Command;
 
 #[test]
-fn file_doesnt_exist() -> Result<(), Box<dyn std::error::Error>> {
+fn unexpected_positional_arguments_rejected() -> Result<(), Box<dyn std::error::Error>> {
+    // The CLI takes no positional arguments.
     let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("mpw"));
 
     cmd.arg("foobar").arg("test/file/doesnt/exist");
@@ -343,4 +344,36 @@ fn test_serve_non_loopback_without_tls_rejected() -> Result<(), Box<dyn std::err
         .failure()
         .stderr(predicate::str::contains("refusing to serve plaintext HTTP"));
     Ok(())
+}
+
+#[test]
+fn test_serve_lookalike_localhost_rejected() -> Result<(), Box<dyn std::error::Error>> {
+    // "*.localhost" is not trusted: an attacker-influenced resolver could map
+    // it to a routable address, which would silently defeat the refusal above.
+    let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("mpw"));
+    cmd.arg("--serve")
+        .arg("--bind")
+        .arg("evil.localhost")
+        .arg("--port")
+        .arg("18100");
+    cmd.assert()
+        .failure()
+        .stderr(predicate::str::contains("refusing to serve plaintext HTTP"));
+    Ok(())
+}
+
+#[test]
+fn test_prompts_read_user_and_site_from_stdin() {
+    // user and site are not secret and must be prompted visibly (plain
+    // stdin), unlike the master password which uses a hidden prompt.
+    // assert_cmd::Command (not std::process::Command) provides write_stdin.
+    let mut cmd = assert_cmd::Command::cargo_bin("mpw").unwrap();
+    cmd.env("MPW_MASTER_PASSWORD", "testmaster")
+        .timeout(std::time::Duration::from_secs(10))
+        .write_stdin("user1\nsite1\n")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "password for user user1 and site site1",
+        ));
 }

@@ -3,6 +3,7 @@ use std::sync::OnceLock;
 use actix_web::{web, HttpResponse, Responder};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
+use zeroize::Zeroizing;
 
 use masterpassword_rs::{generate_password, is_valid_template, is_valid_usage};
 
@@ -14,6 +15,22 @@ const MAX_CONCURRENT_DERIVATIONS: usize = 4;
 fn derivation_semaphore() -> &'static Semaphore {
     static SEMAPHORE: OnceLock<Semaphore> = OnceLock::new();
     SEMAPHORE.get_or_init(|| Semaphore::new(MAX_CONCURRENT_DERIVATIONS))
+}
+
+/// Shared JSON extractor config: on a payload error, the detailed reason is
+/// logged but the response carries only a generic message, so serde's parse
+/// error text (which can quote the request body) never reaches the client.
+/// The HTTP status is kept (400 for malformed JSON, 413 for oversized bodies).
+pub fn json_config() -> web::JsonConfig {
+    web::JsonConfig::default().error_handler(|err, _req| {
+        log::warn!("JSON payload error: {err}");
+        let status = actix_web::error::ResponseError::status_code(&err);
+        actix_web::error::InternalError::from_response(
+            err,
+            HttpResponse::build(status).body("invalid JSON request body"),
+        )
+        .into()
+    })
 }
 
 pub async fn index() -> impl Responder {
@@ -68,29 +85,59 @@ pub async fn index() -> impl Responder {
         .body(HTML)
 }
 
+/// Deserialize a secret string into `Zeroizing<String>` so it is wiped on drop.
+fn deserialize_zeroizing<'de, D>(deserializer: D) -> Result<Zeroizing<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Zeroizing::new)
+}
+
 #[derive(Deserialize)]
 #[serde(default)]
 pub struct ApiRequest {
-    pub master_password: String,
+    #[serde(deserialize_with = "deserialize_zeroizing")]
+    pub master_password: Zeroizing<String>,
     pub user: String,
     pub site_name: String,
     pub counter: u32,
-    pub context: String,
+    #[serde(deserialize_with = "deserialize_zeroizing")]
+    pub context: Zeroizing<String>,
     pub usage: char,
     pub template: char,
 }
 
-impl Default for ApiRequest {
-    fn default() -> Self {
+impl ApiRequest {
+    fn new() -> Self {
         Self {
-            master_password: String::new(),
+            master_password: Zeroizing::new(String::new()),
             user: String::new(),
             site_name: String::new(),
             counter: 1,
-            context: String::new(),
+            context: Zeroizing::new(String::new()),
             usage: 'a',
             template: 'x',
         }
+    }
+}
+
+impl Default for ApiRequest {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for ApiRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApiRequest")
+            .field("master_password", &"[redacted]")
+            .field("user", &self.user)
+            .field("site_name", &self.site_name)
+            .field("counter", &self.counter)
+            .field("context", &"[redacted]")
+            .field("usage", &self.usage)
+            .field("template", &self.template)
+            .finish()
     }
 }
 
