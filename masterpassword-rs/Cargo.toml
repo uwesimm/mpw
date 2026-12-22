@@ -1,10 +1,21 @@
 [package]
 name = "masterpassword-rs"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 description = "Pure-Rust implementation of the Master Password algorithm"
 repository = "https://github.com/uwesimm/mpw"
+
+[lints]
+workspace = true
+
+[features]
+default = ["zeroize"]
+## Wipe derived key material and the master password when they go out of
+## scope, by using the `zeroize` crate. Enabled by default; disable only if
+## you must avoid the dependency (the `Secret` wrapper and its redacting
+## `Debug` output stay either way, it just does not wipe memory).
+zeroize = ["dep:zeroize"]
 
 [dependencies]
 scrypt = "0.11.0"
@@ -12,3 +23,4 @@ hmac = "0.12.1"
 sha2 = "0.10.9"
 phf = { version = "0.13.1", features = ["macros"] }
 anyhow = "1.0.102"
+zeroize = { version = "1", features = ["alloc"], optional = true }

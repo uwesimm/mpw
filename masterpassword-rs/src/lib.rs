@@ -5,6 +5,7 @@
 //! See the README for usage examples.
 // Re-export public API from sub‑modules.
 pub mod crypto;
+mod secret;
 pub mod templates;
 
 pub use crate::crypto::{generate_password, is_valid_template, is_valid_usage, PasswordBuilder};
@@ -44,10 +45,11 @@ mod tests {
     }
 
     #[test]
-    fn official_vector() {
-        // Self-test vector from the reference implementations:
-        // name "user", password "password", site "example.com",
-        // counter 1, authentication namespace, "long" template.
+    fn cross_checked_vector() {
+        // Independently cross-checked vector (verified against a separate
+        // re-implementation of the spec); not from the upstream test suite.
+        // The official upstream vectors live in
+        // tests/upstream_vectors.rs.
         let pw =
             generate_password("password", "user", "example.com", 1, "", 'a', 'l', None).unwrap();
         assert_eq!(pw, "ZedaFaxcZaso9*");
@@ -137,5 +139,16 @@ mod tests {
         assert!(err
             .to_string()
             .contains("master password must not be empty"));
+    }
+
+    #[test]
+    fn builder_debug_output_hides_master_password() {
+        // Debug output can end up in logs; it must never carry the secret.
+        let builder = crate::crypto::PasswordBuilder::new("sup3r-s3cr3t", "user", "site");
+        let dbg = format!("{builder:?}");
+        assert!(
+            !dbg.contains("sup3r-s3cr3t"),
+            "Debug output leaked master password: {dbg}"
+        );
     }
 }

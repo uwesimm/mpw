@@ -4,6 +4,7 @@ use hmac::{Hmac, Mac};
 use scrypt::{scrypt, Params};
 use sha2::Sha256;
 
+use crate::secret::{SecretBytes, SecretString};
 use crate::templates::{BASE_KEY, TEMPLATES, TEMPLATE_CHARS};
 
 /// Default scrypt parameters from the Master Password specification
@@ -26,7 +27,7 @@ pub fn is_valid_template(template_char: char) -> bool {
 /// Builder for password generation – provides a more ergonomic API.
 #[derive(Debug)]
 pub struct PasswordBuilder {
-    master_password: String,
+    master_password: SecretString,
     user: String,
     site_name: String,
     counter: u32,
@@ -39,7 +40,7 @@ pub struct PasswordBuilder {
 impl Default for PasswordBuilder {
     fn default() -> Self {
         Self {
-            master_password: String::new(),
+            master_password: SecretString::new(String::new()),
             user: String::new(),
             site_name: String::new(),
             counter: 1,
@@ -59,7 +60,7 @@ impl PasswordBuilder {
         site_name: impl Into<String>,
     ) -> Self {
         Self {
-            master_password: master_password.into(),
+            master_password: SecretString::new(master_password.into()),
             user: user.into(),
             site_name: site_name.into(),
             ..Default::default()
@@ -134,31 +135,45 @@ pub fn generate_password(
         anyhow::bail!("counter must be at least 1");
     }
 
-    let base_seed = *BASE_KEY.get(&usage).ok_or_else(|| anyhow::anyhow!(
+    let purpose_scope = *BASE_KEY.get(&usage).ok_or_else(|| anyhow::anyhow!(
         "usage character '{}' not recognized. Valid options: 'a' (Authentication), 'i' (Login), 'r' (Recovery)",
         usage
     ))?;
 
     let sparam = scrypt_params.unwrap_or_else(default_scrypt_params);
 
-    // Salt = base_seed || byte-length of user (4 raw big-endian bytes) || user
+    // The master key salt always uses the authentication scope, regardless of
+    // the key purpose; only the site-data HMAC is purpose-scoped. (See the
+    // reference `mpw_master_key_v3`, which hard-codes MPKeyPurposeAuthentication.)
+    let key_scope = BASE_KEY
+        .get(&'a')
+        .expect("'a' is always present in BASE_KEY");
+
+    // Salt = key_scope || byte-length of user (4 raw big-endian bytes) || user
     let user_bytes = user.as_bytes();
-    let mut salt = Vec::with_capacity(base_seed.len() + 4 + user_bytes.len());
-    salt.extend_from_slice(base_seed.as_bytes());
+    let mut salt = Vec::with_capacity(key_scope.len() + 4 + user_bytes.len());
+    salt.extend_from_slice(key_scope.as_bytes());
     salt.extend_from_slice(&(user_bytes.len() as u32).to_be_bytes());
     salt.extend_from_slice(user_bytes);
 
-    let mut master_key = [0u8; 64];
-    scrypt(master_password.as_bytes(), &salt, &sparam, &mut master_key)
-        .context("scrypt key derivation failed")?;
+    // The secret wrappers wipe the derived key material on drop when the
+    // (default) zeroize feature is enabled.
+    let mut master_key = SecretBytes::<64>::new([0u8; 64]);
+    scrypt(
+        master_password.as_bytes(),
+        &salt,
+        &sparam,
+        master_key.as_mut(),
+    )
+    .context("scrypt key derivation failed")?;
 
-    // HMAC input = base_seed || byte-length of site (BE u32) || site
-    //             || counter (BE u32) [|| byte-length of context (BE u32) || context]
+    // HMAC input = purpose_scope || byte-length of site (BE u32) || site
+    //              || counter (BE u32) [|| byte-length of context (BE u32) || context]
     // The context block is only appended when the context is non-empty.
     let site_bytes = site_name.as_bytes();
     let context_bytes = context.as_bytes();
     let mut site_data = Vec::with_capacity(
-        base_seed.len()
+        purpose_scope.len()
             + 8
             + site_bytes.len()
             + if context_bytes.is_empty() {
@@ -167,7 +182,7 @@ pub fn generate_password(
                 4 + context_bytes.len()
             },
     );
-    site_data.extend_from_slice(base_seed.as_bytes());
+    site_data.extend_from_slice(purpose_scope.as_bytes());
     site_data.extend_from_slice(&(site_bytes.len() as u32).to_be_bytes());
     site_data.extend_from_slice(site_bytes);
     site_data.extend_from_slice(&counter.to_be_bytes());
@@ -177,9 +192,10 @@ pub fn generate_password(
     }
 
     type HmacSha256 = Hmac<Sha256>;
-    let mut mac = HmacSha256::new_from_slice(&master_key).context("HMAC init failed")?;
+    let mut mac = HmacSha256::new_from_slice(master_key.as_slice()).context("HMAC init failed")?;
     mac.update(&site_data);
-    let site_key = mac.finalize().into_bytes();
+    let mut site_key = SecretBytes::<32>::new([0u8; 32]);
+    site_key.copy_from_slice(&mac.finalize().into_bytes());
 
     let templates_for_set = *TEMPLATES.get(&template_char).ok_or_else(|| anyhow::anyhow!(
         "template '{}' not recognized. Valid: x=extra, l=long, m=medium, s=short, n=name, b=basic, P=passphrase, p=pin",
@@ -390,8 +406,9 @@ mod tests {
     // a lossy UTF-8 string conversion silently corrupts.
 
     #[test]
-    fn reference_vector_official_long() {
-        // Self-test vector shipped with the reference implementations.
+    fn reference_vector_cross_checked_long() {
+        // Independently cross-checked vector (verified against a separate
+        // re-implementation of the spec); not from the upstream test suite.
         let pw =
             generate_password("password", "user", "example.com", 1, "", 'a', 'l', None).unwrap();
         assert_eq!(pw, "ZedaFaxcZaso9*");

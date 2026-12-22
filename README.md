@@ -119,8 +119,11 @@ Generate a password via JSON:
 
 **Errors:** `400 Bad Request` with a plain-text reason when required fields are
 missing or empty, the counter is below 1, or the usage/template characters are
-invalid. `500` is returned only for internal derivation failures; details go to
-the server log, not the response.
+invalid. A malformed JSON payload also gets `400` with the generic message
+`invalid JSON request body` (the parse detail is logged server-side, and never
+echoed back, because parse errors can quote request contents). `500` is
+returned only for internal derivation failures; details go to the server log,
+not the response.
 
 Key derivation is expensive by design (~0.5-1 s of CPU, ~32 MiB), so the
 server runs at most 4 derivations concurrently; additional requests queue.
@@ -203,10 +206,13 @@ This implementation follows the [Master Password algorithm](https://en.wikipedia
 This means you can regenerate the same password for a site anytime without storing it.
 
 The implementation is interoperable with official clients: length and counter
-prefixes are raw big-endian bytes, verified against reference test vectors
-(including the official self-test vector). Note that this implementation does
-not yet apply the spec's IDNA/NFC input normalization, so enter names and site
-names exactly as the other clients would normalize them.
+prefixes are raw big-endian bytes, and the master key is salted with the
+authentication scope exactly as the reference implementation does. All three
+usage types (`a`, `i`, `r`) are verified against the official V3 test vectors
+from upstream `mpw_tests.xml` (see `masterpassword-rs/tests/upstream_vectors.rs`).
+Note that this implementation does not yet apply the spec's IDNA/NFC input
+normalization, so enter names and site names exactly as the other clients
+would normalize them.
 
 ## License
 

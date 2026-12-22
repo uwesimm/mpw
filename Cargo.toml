@@ -1,3 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["mpw", "masterpassword-rs"]
+
+[workspace.lints.clippy]
+# CI enforces `cargo clippy --workspace --all-targets -- -D warnings`;
+# declaring this in the workspace makes local runs match.
+all = { level = "warn", priority = -1 }

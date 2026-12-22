@@ -36,14 +36,25 @@ let pw = PasswordBuilder::new("my‑master‑pw", "alice", "example.com")
 - The algorithm is **deterministic**; the same inputs always produce the same password.
 - It uses **scrypt** (default N=2¹⁵, r=8, p=2) and **HMAC‑SHA256** internally, both considered strong.
 - No random number generator is involved, so the output is reproducible but not suitable for generating *new* secrets without a strong master password.
-- Debug logging of secret material has been removed to avoid accidental leakage.
+- Debug output never prints the master password or the derived keys.
+- By default the master password and derived keys are **wiped from memory on
+  drop** (the `zeroize` feature, on by default). Build with
+  `--no-default-features` to drop that dependency; the redacted `Debug`
+  output stays either way.
+
+## Interoperability
+Verified byte-for-byte against the official upstream V3 test vectors
+(`mpw_tests.xml`) for all three usage types, see `tests/upstream_vectors.rs`.
+IDNA/NFC input normalization is not applied — pass inputs exactly as other
+clients would normalize them.
 
 ## Testing
 Run the test suite with:
 ```
 cargo test
 ```
-The crate includes unit tests covering edge cases, invalid inputs, and boundary parameter values.
+The crate includes unit tests covering edge cases, invalid inputs, boundary
+parameter values, and the published upstream vectors.
 
 ## License
 MIT

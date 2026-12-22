@@ -373,3 +373,32 @@ async fn test_api_generate_invalid_template() {
     let body = to_bytes(resp.into_body()).await.unwrap();
     assert!(String::from_utf8_lossy(&body).contains("template"));
 }
+
+#[actix_web::test]
+async fn test_api_generate_malformed_json_is_generic_bad_request() {
+    // The response must not echo serde's parse error (which can contain
+    // fragments of the request body, including the master password).
+    let app = test::init_service(
+        App::new()
+            .app_data(mpw::json_config())
+            .route("/api/generate", actix_web::web::post().to(api_generate)),
+    )
+    .await;
+
+    let req = test::TestRequest::post()
+        .uri("/api/generate")
+        .insert_header(("content-type", "application/json"))
+        .set_payload(r#"{"master_password": "hunter2", "user": }"#)
+        .to_request();
+
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let body = to_bytes(resp.into_body()).await.unwrap();
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.contains("invalid JSON request body"), "body: {body}");
+    assert!(!body.contains("hunter2"), "body leaked input: {body}");
+    assert!(
+        !body.contains("Json deserialize error"),
+        "body echoed serde error: {body}"
+    );
+}
